@@ -10,7 +10,7 @@
 | Branch penyusunan | `qa/test-plan` |
 | Versi awal | 1.0 |
 | Tanggal baseline | 21 November 2026 |
-| Status | Baseline lokal lulus; pembuktian pipeline Jenkins belum dilakukan |
+| Status | Automated test, lint, dan smoke test Docker lokal lulus. Pengujian Jenkins masih menunggu eksekusi. |
 
 ## 2. Tujuan pengujian
 
@@ -38,16 +38,17 @@ Test plan ini digunakan untuk:
 - Endpoint `GET /health` dan status koneksi database.
 - Seeder, arsip layanan, dan pencegahan order ganda.
 - Pemeriksaan gaya kode menggunakan Laravel Pint.
+- Smoke test Docker Compose lokal untuk memeriksa kesehatan container dan koneksi aplikasi ke database.
 
 ### 3.2 Belum termasuk dalam baseline lokal
 
-- Eksekusi test di dalam container Docker.
+- Build image dari `dockerfile` serta eksekusi lint dan automated test di dalam container Docker.
 - Stage Jenkins `Lint` dan `Test`.
 - Uji gagal–pulih pada pipeline Jenkins.
 - Smoke test terhadap aplikasi hasil deploy.
 - Pengujian webhook GitHub, Docker Hub, dan deployment.
 
-Bagian tersebut baru dapat dibuktikan setelah Dockerfile, Compose, Jenkinsfile, webhook, dan environment deploy tersedia.
+Hasil smoke test Docker Compose lokal tercatat di bagian 10.3. Bukti deploy melalui Jenkins dicatat setelah pipeline dijalankan.
 
 ## 4. Aturan bisnis wajib K06
 
@@ -217,13 +218,24 @@ Perubahan yang sengaja dibuat gagal hanya untuk demonstrasi quality gate. Jangan
 | --- | --- | --- | --- |
 | 21 November 2026 | Lokal | `composer lint` | **Passed** |
 
-Hasil ini adalah baseline lokal, bukan bukti bahwa pipeline Jenkins sudah selesai.
+### 10.3 Smoke test Docker Compose lokal
+
+Pengujian dilakukan pada **27 November 2026** dari PowerShell dengan proyek Compose `cucikilat-qa`. Image yang digunakan adalah `thonifasya/cucikilat-app:latest` dan `mysql:8.0`.
+
+| Pemeriksaan | Perintah | Hasil aktual |
+| --- | --- | --- |
+| Startup Compose | `docker compose -p cucikilat-qa --env-file .env.docker up -d --wait` | Kedua image berhasil diunduh. Network frontend dan backend serta volume `cucikilat-qa_db_data` berhasil dibuat. |
+| Kesehatan container | `docker compose -p cucikilat-qa --env-file .env.docker ps` | `cucikilat_app` dan `cucikilat_db` berstatus `healthy`. Aplikasi dipublikasikan pada `127.0.0.1:8081`. |
+| Health check aplikasi | `curl.exe -i http://127.0.0.1:8081/health` | HTTP `200 OK` dengan respons `{"status":"ok","database":"connected"}`. |
+
+**Kesimpulan:** Smoke test Docker Compose lokal lulus. Build image dari source, lint dan automated test dalam container, serta Smoke Test setelah deploy Jenkins masih menunggu eksekusi.
 
 ## 11. Checklist bukti laporan
 
 - [x] Daftar test dan aturan bisnis yang diuji.
 - [x] Hasil test lokal 42/42 lulus.
 - [x] Hasil lint lokal lulus.
+- [x] Hasil smoke test Docker Compose lokal lulus berdasarkan output `ps` dan `/health`.
 - [ ] Screenshot Jenkins Stage View dengan stage `Lint` dan enam stage wajib.
 - [ ] Screenshot build gagal pada stage `Test`.
 - [ ] Screenshot build hijau setelah test diperbaiki.
