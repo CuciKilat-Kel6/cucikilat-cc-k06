@@ -8,9 +8,10 @@
 | Studi kasus | K06, Tugas Besar 1 DevOps CI/CD Pipeline Jenkins |
 | Peran pemilik dokumen | QA Engineer & Tech Writer |
 | Branch penyusunan | `qa/test-plan` |
-| Versi awal | 1.0 |
+| Versi dokumen | 1.1 |
 | Tanggal baseline | 21 November 2026 |
-| Status | Automated test, lint, dan smoke test Docker lokal lulus. Pengujian Jenkins masih menunggu eksekusi. |
+| Tanggal verifikasi ulang | 29 November 2026 |
+| Status | 42 automated test dan lint lulus pada verifikasi ulang. Smoke test Docker lokal lulus. Stage View Jenkins menunjukkan pipeline utama hijau hingga Smoke Test dan dua skenario QA gagal–pulih. |
 
 ## 2. Tujuan pengujian
 
@@ -40,7 +41,7 @@ Test plan ini digunakan untuk:
 - Pemeriksaan gaya kode menggunakan Laravel Pint.
 - Smoke test Docker Compose lokal untuk memeriksa kesehatan container dan koneksi aplikasi ke database.
 
-### 3.2 Belum termasuk dalam baseline lokal
+### 3.2 Pengujian melalui Jenkins
 
 - Build image dari `dockerfile` serta eksekusi lint dan automated test di dalam container Docker.
 - Stage Jenkins `Lint` dan `Test`.
@@ -48,19 +49,53 @@ Test plan ini digunakan untuk:
 - Smoke test terhadap aplikasi hasil deploy.
 - Pengujian webhook GitHub, Docker Hub, dan deployment.
 
-Hasil smoke test Docker Compose lokal tercatat di bagian 10.3. Bukti deploy melalui Jenkins dicatat setelah pipeline dijalankan.
+Hasil smoke test Docker Compose lokal tercatat di bagian 10.3. Hasil Stage View pipeline utama dan job demo QA tercatat di bagian 10.4.
+
+### 3.3 Alur pipeline dan arsitektur container
+
+Job utama memproses perubahan dari `main`. Jika `Lint` atau `Test` gagal, stage berikutnya tidak dijalankan. Build yang lolos dipublikasikan ke Docker Hub dengan tag nomor build dan `latest`. Docker Compose menarik image untuk deploy sebelum Jenkins memeriksa `/health`.
+
+```mermaid
+flowchart TD
+    GH["GitHub · main"] -->|Webhook push via Ngrok| C["Jenkins · Checkout"]
+    C --> L["Lint · Laravel Pint"]
+    L -->|Lulus| T["Test · PHPUnit dan MySQL sementara"]
+    T -->|Lulus| B["Build Image"]
+    B --> P["Push Docker Hub"]
+    P --> H["Docker Hub · tag build dan latest"]
+    H -->|Pull image| D["Deploy · Docker Compose"]
+    D --> S["Smoke Test · GET /health"]
+    L -->|Gagal| X["Build berhenti"]
+    T -->|Gagal| X
+```
+
+Di host deploy, Docker Compose menunggu healthcheck `db` lulus sebelum memulai `app`. Aplikasi terhubung ke network `frontend` dan `backend`. MySQL hanya terhubung ke `backend` internal dan menyimpan data pada volume `db_data`.
+
+```mermaid
+flowchart LR
+    U["Browser pengguna"] -->|Port host 8081 ke 80| A
+    subgraph DC["Docker Compose di host deploy"]
+        F["Network frontend"] --- A
+        subgraph BE["Network backend internal"]
+            A["app · Laravel dan Apache"] -->|db:3306| DB[("db · MySQL 8.0")]
+        end
+        DB ---|/var/lib/mysql| V[("Volume db_data")]
+    end
+```
+
+Acuan konfigurasi: [Jenkinsfile](../Jenkinsfile), [Compose](../compose.yml), [Dockerfile](../dockerfile), dan [entrypoint](../docker/entrypoint.sh).
 
 ## 4. Aturan bisnis wajib K06
 
-| ID | Aturan bisnis | Kriteria penerimaan |
-| --- | --- | --- |
-| BR-01 | Berat dibulatkan ke atas setiap 0,5 kg | 2,001 kg menjadi 2,5 kg; 2,501 kg menjadi 3 kg |
-| BR-02 | Berat minimum tagihan adalah 2 kg | Berat aktual di bawah 2 kg tetap ditagih sebagai 2 kg |
-| BR-03 | Express dikenai tambahan 50% | Total express = biaya dasar × 1,5 |
-| BR-04 | Estimasi express satu hari | `due_at` adalah satu hari dari waktu order dibuat |
-| BR-05 | Estimasi reguler tiga hari | `due_at` adalah tiga hari dari waktu order dibuat |
-| BR-06 | Order berstatus `DIAMBIL` tidak dapat diubah | Perubahan detail, status, dan pembayaran ditolak oleh server |
-| BR-07 | Harga dihitung oleh server | Nilai total yang dikirim browser tidak digunakan |
+| ID | Aturan bisnis | Kriteria penerimaan | Kasus pengujian |
+| --- | --- | --- | --- |
+| BR-01 | Berat dibulatkan ke atas setiap 0,5 kg | 2,001 kg menjadi 2,5 kg dan 2,501 kg menjadi 3 kg | QA-LDY-003–005 |
+| BR-02 | Berat minimum tagihan adalah 2 kg | Berat 0,2 kg dan berat tepat 2 kg sama-sama ditagih 2 kg | QA-LDY-001–002 |
+| BR-03 | Express dikenai tambahan 50% | Total express = biaya dasar × 1,5 | QA-LDY-006 |
+| BR-04 | Estimasi express satu hari | `due_at` adalah satu hari dari waktu order dibuat | QA-LDY-006 |
+| BR-05 | Estimasi reguler tiga hari | `due_at` adalah tiga hari dari waktu order dibuat | QA-LDY-007 |
+| BR-06 | Order berstatus `DIAMBIL` terkunci | Server menolak perubahan detail, status, dan pembayaran dengan HTTP 409 | QA-LDY-010 |
+| BR-07 | Harga dihitung oleh server | Test mengirim `total = 1` dan memeriksa bahwa harga yang tersimpan sesuai berat dan tarif | QA-LDY-001–005 |
 
 ## 5. Lingkungan pengujian lokal
 
@@ -71,7 +106,7 @@ Hasil smoke test Docker Compose lokal tercatat di bagian 10.3. Bukti deploy mela
 | Laravel | 13.42.0 |
 | Database | MariaDB/XAMPP 10.4.32 |
 | Database khusus test | `cucikilat_test` |
-| Test runner | PHPUnit melalui `php artisan test` |
+| Test runner | PHPUnit melalui `composer test` atau `php vendor/bin/phpunit` |
 | Linter | Laravel Pint melalui `composer lint` |
 | Environment | `APP_ENV=testing` |
 
@@ -79,28 +114,42 @@ Kredensial lokal disimpan di `.env.testing`. File tersebut tidak boleh di-commit
 
 ## 6. Persiapan dan perintah pengujian
 
+Dari root repository, pasang dependensi dan buat `.env.testing` jika belum tersedia.
+
 ```powershell
 composer install
-Copy-Item .env.testing.example .env.testing
-php artisan key:generate --env=testing
-php artisan config:clear --env=testing
+if (-not (Test-Path -LiteralPath .env.testing)) {
+    Copy-Item .env.testing.example .env.testing
+}
+```
+
+Nyalakan MySQL di XAMPP. Pastikan database `cucikilat_test` tersedia dan akun lokal pada `.env.testing` memiliki akses. Jika `APP_KEY` testing masih kosong, jalankan `php artisan key:generate --env=testing --no-interaction`.
+
+```powershell
+php artisan config:clear --env=testing --no-interaction
 composer lint
 composer test
 ```
 
-Untuk menghasilkan laporan JUnit:
+Untuk melihat nama dan hasil kasus per kelompok, jalankan `--testdox`.
 
 ```powershell
-php artisan test --log-junit storage/logs/junit.xml
+php vendor/bin/phpunit --testdox tests/Feature/LaundryTest.php
+php vendor/bin/phpunit --testdox tests/Feature/ReceiptTest.php
+php vendor/bin/phpunit --testdox tests/Feature/LocalLoginTest.php tests/Feature/ExampleTest.php tests/Unit/ExampleTest.php
 ```
 
-Pastikan MySQL aktif, database `cucikilat_test` tersedia, dan koneksi pada `.env.testing` memakai akun lokal yang memiliki akses ke database tersebut.
+Untuk mengekspor laporan JUnit lokal, gunakan perintah berikut.
+
+```powershell
+php vendor/bin/phpunit --log-junit storage/logs/junit.xml
+```
 
 ## 7. Matriks automated test
 
 ### 7.1 Fitur dan aturan bisnis laundry
 
-Sumber: `tests/Feature/LaundryTest.php`.
+Sumber: [LaundryTest.php](../tests/Feature/LaundryTest.php).
 
 | ID | Skenario | Test otomatis | Hasil yang diharapkan |
 | --- | --- | --- | --- |
@@ -132,7 +181,7 @@ Sumber: `tests/Feature/LaundryTest.php`.
 
 ### 7.2 Struk, keamanan, dan pencegahan duplikasi
 
-Sumber: `tests/Feature/ReceiptTest.php`.
+Sumber: [ReceiptTest.php](../tests/Feature/ReceiptTest.php).
 
 | ID | Skenario | Test otomatis | Hasil yang diharapkan |
 | --- | --- | --- | --- |
@@ -151,7 +200,7 @@ Sumber: `tests/Feature/ReceiptTest.php`.
 
 ### 7.3 Login demo lokal dan pemeriksaan dasar
 
-Sumber: `tests/Feature/LocalLoginTest.php`, `tests/Feature/ExampleTest.php`, dan `tests/Unit/ExampleTest.php`.
+Sumber: [LocalLoginTest.php](../tests/Feature/LocalLoginTest.php), [Feature ExampleTest.php](../tests/Feature/ExampleTest.php), dan [Unit ExampleTest.php](../tests/Unit/ExampleTest.php).
 
 | ID | Skenario | Test otomatis | Hasil yang diharapkan |
 | --- | --- | --- | --- |
@@ -161,22 +210,22 @@ Sumber: `tests/Feature/LocalLoginTest.php`, `tests/Feature/ExampleTest.php`, dan
 | QA-AUX-004 | Halaman utama | `test_the_application_returns_a_successful_response` | HTTP 200 |
 | QA-AUX-005 | Sanity check PHPUnit | `test_that_true_is_true` | Test runner berfungsi |
 
-Total baseline adalah **42 kasus test**. Method pricing pada `LaundryTest` memakai lima dataset sehingga dihitung sebagai lima kasus oleh PHPUnit.
+Totalnya **42 kasus test**, terdiri dari 25 kasus `QA-LDY`, 12 kasus `QA-RCP`, dan 5 kasus `QA-AUX`. Method pricing pada `LaundryTest` memakai lima dataset sehingga dihitung sebagai lima kasus oleh PHPUnit.
 
 ## 8. Skenario quality gate dan pipeline
 
-Skenario berikut masih berstatus **belum dieksekusi** dan harus dilakukan setelah Jenkins tersedia.
+Job `Tubes1-CuciKilat/cucikilat-qa-demo` mengambil kode dari `main` dan menjalankan `Checkout`, `Lint`, serta `Test`. Parameter `DEMO` mengubah `app/Services/OrderPricing.php` sementara di workspace Jenkins. Mode `NORMAL` mengembalikan file ke versi `main` sebelum lint dan test dijalankan kembali.
 
 | ID | Skenario | Langkah ringkas | Hasil yang diharapkan | Bukti |
 | --- | --- | --- | --- | --- |
-| QA-PIPE-001 | Test aturan bisnis gagal | Pada branch demonstrasi, ubah sementara satu expected result aturan bisnis, push, lalu jalankan pipeline | Stage `Test` merah; stage berikutnya tidak berjalan; aplikasi lama tetap aktif | Stage View dan console log |
-| QA-PIPE-002 | Test kembali pulih | Kembalikan expected result yang benar dan push commit perbaikan | Pipeline hijau sampai Smoke Test | Stage View hijau dan console log |
-| QA-PIPE-003 | Lint gagal | Buat pelanggaran format yang aman pada branch demonstrasi | Stage `Lint` merah dan `Test` tidak berjalan | Stage View dan output Pint |
-| QA-PIPE-004 | Lint kembali pulih | Jalankan Pint, commit hasil format, lalu push | Stage `Lint` hijau dan pipeline berlanjut | Stage View hijau |
+| QA-PIPE-001 | Test aturan bisnis gagal | Pilih `TEST_GAGAL` untuk mengubah sementara rumus harga express. Assertion yang sudah ada tetap memakai harga yang benar. | `Lint` hijau dan `Test` merah karena hasil harga berbeda dari ekspektasi. | Stage View dan Console Output PHPUnit |
+| QA-PIPE-002 | Test kembali pulih | Jalankan ulang job demo dengan `NORMAL`. | `Lint` dan `Test` kembali hijau. | Stage View hijau dan Console Output |
+| QA-PIPE-003 | Lint gagal | Pilih `LINT_GAGAL` untuk menghapus spasi sebelum `=` pada baris `$grams`. | Pint menolak format, `Lint` merah, dan eksekusi PHPUnit dilewati. | Stage View dan Console Output Pint |
+| QA-PIPE-004 | Lint kembali pulih | Jalankan ulang job demo dengan `NORMAL`. | `Lint` kembali hijau dan `Test` berjalan. | Stage View hijau |
 | QA-PIPE-005 | Smoke test berhasil | Pipeline memanggil `GET /health` setelah deploy | HTTP 200 dan pipeline sukses | Console log respons health |
 | QA-PIPE-006 | Webhook otomatis | Push/merge melalui Pull Request tanpa menekan **Build Now** | Jenkins terpicu oleh webhook GitHub | Recent Deliveries dan riwayat build |
 
-Perubahan yang sengaja dibuat gagal hanya untuk demonstrasi quality gate. Jangan meninggalkan kode rusak pada `main`.
+Jalankan job demo dengan urutan `NORMAL` → `LINT_GAGAL` → `NORMAL` → `TEST_GAGAL` → `NORMAL`. Job ini menjalankan quality gate dengan database test sementara. Build image production, push image, deploy, dan smoke test tercatat terpisah pada job utama `Tubes1-CuciKilat/cucikilat-pipeline`.
 
 ## 9. Kriteria masuk dan keluar
 
@@ -202,21 +251,24 @@ Perubahan yang sengaja dibuat gagal hanya untuk demonstrasi quality gate. Jangan
 - Test dan lint dijalankan di dalam container.
 - Pipeline gagal saat lint atau test gagal.
 - Terdapat bukti build merah lalu hijau untuk lint dan test.
-- Smoke Test gagal apabila `/health` tidak mengembalikan HTTP 200.
+- Smoke Test memastikan permintaan ke `/health` berhasil dan respons berisi status `ok`. Untuk bukti laporan, sertakan HTTP 200 dan status database `connected` dari host deploy.
 
-## 10. Hasil baseline
+## 10. Hasil pengujian
 
 ### 10.1 Automated test
 
 | Tanggal | Environment | Perintah | Hasil | Assertions | Durasi |
 | --- | --- | --- | --- | --- | --- |
 | 21 November 2026 | Lokal, Windows, PHP 8.4.14, MariaDB/XAMPP | `composer test` | **42 passed, 0 failed** | 155 | 10,243 detik |
+| 29 November 2026 | Lokal, Windows, database `cucikilat_test` | `composer test` | **42 passed, 0 failed** | 155 | 6,148 detik |
+| 29 November 2026 | Lokal, khusus `LaundryTest.php` | `php vendor/bin/phpunit tests/Feature/LaundryTest.php --testdox` | **25 passed, 0 failed** | 92 | Tidak dicatat |
 
 ### 10.2 Lint
 
 | Tanggal | Environment | Perintah | Hasil |
 | --- | --- | --- | --- |
 | 21 November 2026 | Lokal | `composer lint` | **Passed** |
+| 29 November 2026 | Lokal | `composer lint` | **Passed** |
 
 ### 10.3 Smoke test Docker Compose lokal
 
@@ -228,26 +280,45 @@ Pengujian dilakukan pada **27 November 2026** dari PowerShell dengan proyek Comp
 | Kesehatan container | `docker compose -p cucikilat-qa --env-file .env.docker ps` | `cucikilat_app` dan `cucikilat_db` berstatus `healthy`. Aplikasi dipublikasikan pada `127.0.0.1:8081`. |
 | Health check aplikasi | `curl.exe -i http://127.0.0.1:8081/health` | HTTP `200 OK` dengan respons `{"status":"ok","database":"connected"}`. |
 
-**Kesimpulan:** Smoke test Docker Compose lokal lulus. Build image dari source, lint dan automated test dalam container, serta Smoke Test setelah deploy Jenkins masih menunggu eksekusi.
+**Kesimpulan:** Smoke test Docker Compose lokal lulus. Hasil eksekusi pipeline Jenkins dicatat di bagian 10.4.
+
+### 10.4 Hasil Jenkins
+
+Hasil berikut berasal dari screenshot Stage View dan halaman build. Nomor build berlaku untuk job masing-masing.
+
+| Job | Build | Hasil yang terlihat |
+| --- | --- | --- |
+| `cucikilat-pipeline` | #4, 23 November 2026 | Build dari `main` pada revisi `fc4937a` tercatat **Started by GitHub push**. `Checkout`, `Lint`, dan `Test` hijau. |
+| `cucikilat-pipeline` | #12 dan #15, 25 dan 27 November 2026 | Ketujuh stage hijau, dari `Checkout` sampai `Smoke Test`, termasuk `Push Docker Hub` dan `Deploy`. |
+| `cucikilat-pipeline` | #15, 27 November 2026 | Console Output mencatat push tag `15` selesai dengan baris digest. Pada potongan yang ditinjau, push tag `latest` baru dimulai. |
+| `cucikilat-qa-demo` | #1, 27 November 2026 | Baseline `NORMAL` hijau pada `Checkout`, `Lint`, dan `Test`. |
+| `cucikilat-qa-demo` | #2 → #3, 27 November 2026 | `Lint` merah pada #2. `Lint` dan `Test` hijau pada #3. Pasangan ini menjadi bukti Stage View untuk tantangan K06. |
+| `cucikilat-qa-demo` | #4 → #5, 27 November 2026 | `Lint` hijau dan `Test` merah pada #4. Seluruh stage job demo kembali hijau pada #5. Pasangan ini menjadi bukti Stage View untuk uji gagal–pulih aturan bisnis. |
+
+Pada build QA #2, kotak `Test` juga ditandai merah di Stage View. Console Output #2 diperlukan untuk mengonfirmasi apakah eksekusi PHPUnit dilewati setelah Pint gagal. Pada build QA #4, skenario menargetkan assertion `test_express_adds_fifty_percent_and_one_day_estimate`, dengan nilai yang diharapkan Rp26.250 dan hasil dari rumus demo Rp35.000. Cocokkan angka dan nama test dengan Console Output #4 sebelum mengutipnya di laporan.
 
 ## 11. Checklist bukti laporan
 
+Status di bawah didasarkan pada konfigurasi proyek, hasil pengujian lokal, dan lampiran yang sudah ditinjau. Nomor gambar merujuk ke laporan Word/PDF kelompok.
+
 - [x] Daftar test dan aturan bisnis yang diuji.
-- [x] Hasil test lokal 42/42 lulus.
+- [x] Hasil test lokal 42/42 lulus dengan 155 assertions. Pengujian khusus `LaundryTest.php` lulus 25/25 dengan 92 assertions.
 - [x] Hasil lint lokal lulus.
 - [x] Hasil smoke test Docker Compose lokal lulus berdasarkan output `ps` dan `/health`.
-- [ ] Screenshot Jenkins Stage View dengan stage `Lint` dan enam stage wajib.
-- [ ] Screenshot build gagal pada stage `Test`.
-- [ ] Screenshot build hijau setelah test diperbaiki.
-- [ ] Screenshot build gagal pada stage `Lint`.
-- [ ] Screenshot build hijau setelah lint diperbaiki.
-- [ ] Console log Smoke Test `/health` berhasil.
-- [ ] Screenshot GitHub webhook Recent Deliveries berhasil.
-- [ ] Laporan JUnit atau console output test dari Jenkins.
-- [ ] Diagram pipeline dan arsitektur container.
-- [ ] Tautan Pull Request dan commit QA/Tech Writer.
+- [x] Diagram pipeline dan arsitektur container pada bagian 3.3 (Gambar 1–2).
+- [x] Screenshot Stage View tujuh stage hijau pada job utama #12 dan #15 (Gambar 5).
+- [x] Potongan Console Output yang menunjukkan tag `15` berhasil dipush (Gambar 6).
+- [x] Screenshot Stage View uji Test gagal–pulih pada job QA #4 → #5 (Gambar 11).
+- [x] Screenshot Stage View uji Lint gagal–pulih pada job QA #2 → #3 (Gambar 13).
+- [ ] GitHub Recent Deliveries untuk event `push` yang cocok dengan build Jenkins (Gambar 3). Snapshot build utama #4 sudah menunjukkan pemicu GitHub dari sisi Jenkins.
+- [ ] Screenshot Jenkins Credentials dengan nilai rahasia tersembunyi (Gambar 4).
+- [ ] Baris digest tag `latest` dari build utama #15 dan screenshot tag `15` yang cocok di Docker Hub (Gambar 6–7).
+- [ ] Output `docker compose ps` dari host deploy Jenkins, aplikasi di browser, dan respons `/health` hasil deploy (Gambar 8–10).
+- [ ] Potongan Console Output job QA #4 untuk assertion harga express dan job QA #2 untuk pelanggaran Pint serta status `Test` (Gambar 12 dan 14).
+- [ ] Ringkasan PHPUnit dari Console Output Jenkins atau artefak JUnit.
+- [ ] Tautan Pull Request QA/Tech Writer setelah PR dibuat.
 
-Screenshot tidak boleh menampilkan password, token, isi credential, atau nilai file `.env`.
+Kontribusi dokumentasi pada branch `qa/test-plan` tercatat di commit `876682a` (test plan awal) dan `b99bf7d` (smoke test Docker lokal). Akses Ngrok dan akun khusus dosen dicantumkan pada laporan pengumpulan resmi. Samarkan password, token, isi kredensial, dan nilai file `.env` pada bukti yang dibagikan.
 
 ## 12. Risiko dan mitigasi
 
@@ -258,13 +329,4 @@ Screenshot tidak boleh menampilkan password, token, isi credential, atau nilai f
 | Kredensial testing salah | Semua feature test gagal dengan kode 1045 | Sesuaikan `.env.testing` lokal, jangan commit credential |
 | `APP_KEY` testing kosong | Feature test gagal saat memakai enkripsi/session | Jalankan `php artisan key:generate --env=testing` |
 | Bukti baru dikumpulkan pada akhir proyek | Build merah–hijau atau log dapat hilang | Simpan screenshot dan nomor build segera setelah pengujian |
-| Test sengaja gagal masuk ke `main` | Pipeline utama rusak | Lakukan pada branch demonstrasi dan segera commit perbaikan |
-
-## 13. Persetujuan hasil
-
-| Peran | Nama | Tanggal | Status |
-| --- | --- | --- | --- |
-| QA Engineer & Tech Writer |  |  |  |
-| Tech Lead / Backend |  |  |  |
-| DevOps Engineer |  |  |  |
-| Container Engineer |  |  |  |
+| Perubahan untuk demo terbawa ke pipeline utama | Pipeline utama dapat gagal atau merilis perubahan yang keliru | Terapkan perubahan sementara di workspace job demo QA |
