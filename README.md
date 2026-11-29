@@ -7,7 +7,7 @@ Proyek ini menggunakan Docker Compose untuk menjalankan aplikasi dan database, s
 ## Anggota
 
 - Alifia Mareta Cahyani - 102062400086
-- Ihtada Haqi Prasetyo - 102062400060 
+- Ihtada Haqi Prasetyo - 102062400060
 - Ryan Alfin Saputra - 102062400072
 - Sulthoni Prima Rafasya - 102062400110
 
