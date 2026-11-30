@@ -2,13 +2,13 @@
 
 Website laundry untuk Tugas Besar 1 Cloud Computing, studi kasus **K06 — CuciKilat**. Dibuat pakai **Laravel 13, PHP 8.4, MySQL, dan Blade**. Tema tampilan retro kuning, dengan logo petir dan nota laundry.
 
-Bagian ini mencakup aplikasi/backend. **Docker, Jenkins, Docker Hub, webhook, dan deploy belum dikonfigurasi di repo ini.** Anggota Container dan DevOps bisa melanjutkan dari aplikasi yang sudah ada.
+Proyek ini menggunakan Docker Compose untuk menjalankan aplikasi dan database, serta Jenkins untuk menjalankan lint, test, build, dan deploy. Panduan pengujian lokal ada di [bagian Pengujian](#10-pengujian-lokal). Matriks kasus, hasil pengujian, dan bukti Jenkins dirangkum di [Test Plan CuciKilat](docs/test-plan.md).
 
 ## Anggota
 
 - Alifia Mareta Cahyani - 102062400086
 - Ihtada Haqi Prasetyo - 102062400060
-- Ryan Alfin Saputra - 102062400072 - Backend / Tech Lead
+- Ryan Alfin Saputra - 102062400072
 - Sulthoni Prima Rafasya - 102062400110
 
 Peran anggota lain disesuaikan lagi dengan pembagian kelompok. Setiap anggota tetap harus punya commit sendiri dan mengerjakan perubahan lewat PR.
@@ -279,26 +279,28 @@ git push -u origin feature/nama-fitur
 
 Buka Pull Request ke `main`, minta teman review, lalu merge. Setelah merge, anggota lain melakukan pull lagi. Setiap anggota memakai akun Git dan commit sendiri; jangan mengganti author commit orang lain.
 
-## 10. Test otomatis
+## 10. Pengujian lokal
 
-Test menggunakan database **cucikilat_test** yang terpisah dari data aplikasi. Buat `.env.testing` dari contoh dan sesuaikan akun serta port MySQL:
+1. Nyalakan MySQL atau MariaDB dan buat database khusus test bernama `cucikilat_test` jika belum tersedia. Untuk XAMPP, cukup nyalakan MySQL.
+2. Jika belum ada, salin `.env.testing.example` menjadi `.env.testing`. Sesuaikan akun dan port database, lalu pastikan `DB_DATABASE=cucikilat_test`.
+3. Jika `APP_KEY` testing masih kosong, buat dengan `php artisan key:generate --env=testing --no-interaction`. Dari root repository, jalankan:
 
 ```bash
-cp .env.testing.example .env.testing
-php artisan key:generate --env=testing
-php artisan config:clear
 composer test
+composer lint
 ```
 
-Pastikan `DB_DATABASE=cucikilat_test`. Test memakai `RefreshDatabase` dan mengelola ulang tabel pada database testing. Jangan arahkan database testing ke data aplikasi.
+Test memakai `RefreshDatabase` dan dapat membuat ulang tabel. Gunakan hanya database testing dan simpan `.env.testing` di lingkungan lokal.
 
-Saat ini ada **42 kasus test**, termasuk minimum 2 kg, batas pembulatan 0,5 kg, surcharge express, estimasi reguler/express, harga satuan, penolakan berat nol, penguncian order DIAMBIL, urutan status, pembayaran, laporan harian, layanan, login, pelacakan tanpa data pribadi, escaping HTML, dan respons health 200/503.
+Baseline lokal mencatat **42 test lulus dengan 155 assertions**. Suite mencakup aturan minimum 2 kg, pembulatan per 0,5 kg, biaya tambahan express, estimasi layanan, penguncian order `DIAMBIL`, serta pengujian struk, login, dan `/health`.
 
-Untuk laporan JUnit bila diperlukan tim QA:
+Untuk melihat hasil pengujian aturan bisnis laundry per kasus:
 
 ```bash
-php artisan test --log-junit storage/logs/junit.xml
+php vendor/bin/phpunit --testdox tests/Feature/LaundryTest.php
 ```
+
+Lihat [test plan](docs/test-plan.md) untuk daftar kasus, hasil per kelompok, dan cara mengekspor laporan JUnit.
 
 ## 11. Lint untuk tantangan K06
 
@@ -314,13 +316,21 @@ vendor/bin/pint
 
 Di Windows bisa gunakan `php vendor/bin/pint`.
 
-Tim DevOps perlu menambahkan **stage Lint sebelum Test** dan menjalankan lint **di dalam container**. Repo ini belum berisi Dockerfile/Jenkinsfile, jadi `composer lint` lokal belum menjadi bukti penyelesaian tantangan pipeline. Bukti tugas tetap perlu satu build gagal karena lint lalu hijau setelah diperbaiki, serta uji gagal–pulih karena test aturan bisnis.
+[Jenkinsfile](Jenkinsfile) menjalankan **Lint sebelum Test** di dalam container. Job `cucikilat-qa-demo` memperlihatkan dua skenario gagal–pulih: pelanggaran format yang dideteksi Pint dan kegagalan assertion aturan bisnis. Nomor build dan rujukan bukti ada di [test plan](docs/test-plan.md#104-hasil-jenkins).
 
 ## 12. Health check dan integrasi container
 
+Untuk aplikasi yang dijalankan dengan `php artisan serve`, gunakan port 8000. Docker Compose memakai port 8081 secara default. Sesuaikan alamat jika `APP_PORT` diubah.
+
 ```bash
+# Laravel lokal
 curl -i http://127.0.0.1:8000/health
+
+# Docker Compose dengan port default
+curl -i http://127.0.0.1:8081/health
 ```
+
+Di PowerShell, gunakan `curl.exe`.
 
 Saat database tersambung: HTTP 200, `{"status":"ok","database":"connected"}`. Saat database gagal: HTTP 503, `{"status":"error","database":"disconnected"}`. Endpoint tidak membutuhkan login atau sesi database.
 
@@ -330,12 +340,12 @@ Untuk teman Container/DevOps:
 - Aplikasi butuh PHP 8.4 dan ekstensi pada langkah 1.
 - Sediakan write permission untuk `storage/` dan `bootstrap/cache/`.
 - Di Compose, `DB_HOST` harus nama service database, misalnya `db`; bukan `127.0.0.1`.
-- Migrasi: `php artisan migrate --force`. Seeder: `php artisan db:seed --force` jika memang dibutuhkan.
+- Container production menjalankan migrasi dan seeder melalui [entrypoint](docker/entrypoint.sh) sebelum Apache mulai melayani request.
 - Sediakan `APP_KEY` yang tetap dan secret dari environment/Jenkins Credentials.
 - Database testing harus terpisah dari aplikasi. Jalankan test dengan dev dependencies terpasang.
-- Tahapan untuk K06: **Checkout → Lint → Test → Build Image → Push Image → Deploy → Smoke Test**.
-- Smoke Test harus memeriksa `/health` dan gagal jika HTTP bukan 200.
-- Compose perlu app + database, network backend internal, volume database, healthcheck, dan image hasil pipeline dari Docker Hub, sesuai panduan tugas.
+- Pipeline K06 menjalankan **Checkout → Lint → Test → Build Image → Push Docker Hub → Deploy → Smoke Test**.
+- Smoke Test meminta `/health` dan memeriksa status `ok` pada respons.
+- [Compose](compose.yml) memakai service aplikasi dan database, network backend internal, volume `db_data`, healthcheck, dan image aplikasi dari Docker Hub.
 
 ## Struktur file utama
 
@@ -384,7 +394,7 @@ Acuan: Panduan Tugas Besar 1, halaman 3 (aplikasi) dan halaman 7 (K06 CuciKilat)
 | Order sudah diambil tidak dapat diubah | Semua endpoint mutasi menolak DIAMBIL; nota tetap dapat dibaca/cetak ulang. |
 | Database, migrasi, seeder contoh | MySQL, migration layanan/order, seeder layanan yang aman dijalankan ulang. |
 | GET /health: HTTP 200 dan status database | Respons connected; HTTP 503 ketika database gagal, keduanya diuji. |
-| Minimal 5 test, minimal 2 aturan bisnis | 42 test saat fitur struk ditambahkan; lihat composer test untuk jumlah terbaru. |
-| Tantangan Lint sebelum Test di container Jenkins | composer lint tersedia; Dockerfile/Jenkinsfile dan bukti merah–hijau belum dibuat. |
+| Minimal 5 test, minimal 2 aturan bisnis | Baseline lokal mencatat 42 test lulus. Pemetaan kasus ke aturan bisnis ada di [test plan](docs/test-plan.md#4-aturan-bisnis-wajib-k06). |
+| Tantangan Lint sebelum Test di container Jenkins | `Lint` berjalan sebelum `Test`. Hasil demo gagal–pulih tersedia di [test plan](docs/test-plan.md#104-hasil-jenkins). |
 
 Struk, QR, salin tautan, konfirmasi transaksi, dan pencegahan order ganda adalah fitur tambahan untuk memudahkan penggunaan. Ini tidak menggantikan bukti container, pipeline, kolaborasi, laporan PDF, dan demo yang tetap perlu diselesaikan kelompok.
